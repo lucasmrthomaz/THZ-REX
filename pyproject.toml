@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "thz-rex"
+version = "0.1.0"
+description = "THZ-REX — Extreme Reverse Engineering Suite for Antigravity"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Lucas Thomaz" }]
+dependencies = []
+
+[project.optional-dependencies]
+layer0 = ["pefile", "pyelftools", "capstone", "lief"]
+emulation = ["unicorn"]
+r2 = ["r2pipe"]
+dev = ["pytest"]
+
+[project.scripts]
+thz-rex = "thz_rex.cli:main"
+thz-rex-mcp = "thz_rex.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+thz_rex = ["engines/ghidra_scripts/*.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
