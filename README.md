@@ -34,4 +34,40 @@ No Linux / macOS:
 
 Os backends são baixados de forma isolada e portável em `~/.thz-rex/tools/` (`%USERPROFILE%\.thz-rex\tools\`), sem alterar o sistema global do usuário.
 
-Consulte `docs/adr/0001-thz-rex-architecture.md` e `docs/adr/0002-rust-single-binary-v0.2.md`.
+Consulte `docs/adr/0001-thz-rex-architecture.md`, `docs/adr/0002-rust-single-binary-v0.2.md` e `docs/adr/0003-ecollm-opencode-overlay-integration.md`.
+
+## Integração com EcoLLM & OpenCode Overlay
+
+O THZ-REX pode ser registrado como MCP server **dentro do OpenCode**, permitindo que o OpenCode invoque diretamente as 11 tools do THZ-REX durante tarefas delegadas.
+
+1. **Snippet portátil `~/.config/opencode/opencode.jsonc`** (Windows: `%USERPROFILE%\.config\opencode\opencode.jsonc`):
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "thz-rex": {
+      "type": "local",
+      "enabled": true,
+      "command": [
+        "cmd",
+        "/c",
+        "%USERPROFILE%\\.gemini\\config\\plugins\\thz-rex\\bin\\thz-rex.exe",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+> Schema correto: `mcp.<name>` diretamente sob `"mcp"` (sem chave intermediária `"servers"`). Use apenas `%USERPROFILE%` (nunca nome de usuário hardcoded).
+
+2. **EcoLLM OpenCode Overlay — chats visíveis:** configure `archived: false` para que os chats delegados permaneçam visíveis na UI/lista de sessões do OpenCode (auditoria/continuidade). Ajuste os tiers de modelo conforme a tarefa: `model_fast` (triagem/hexdump), `model` (análise padrão), `model_deep` (reconstrução multi-função).
+
+3. **Registro automático via instalador:**
+
+```powershell
+.\scripts\install.ps1 -RegisterOpenCode
+```
+
+O switch `-RegisterOpenCode` lê/cria `%USERPROFILE%\.config\opencode\opencode.jsonc` de forma segura, preserva entradas `mcp` existentes e registra/atualiza apenas `mcp.thz-rex`.
