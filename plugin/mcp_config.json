@@ -4,7 +4,8 @@
       "command": "cmd",
       "args": [
         "/c",
-        "%USERPROFILE%\\.gemini\\config\\plugins\\thz-rex\\bin\\thz-rex-mcp.cmd"
+        "%USERPROFILE%\\.gemini\\config\\plugins\\thz-rex\\bin\\thz-rex.exe",
+        "mcp"
       ]
     }
   }

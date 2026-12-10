@@ -1,28 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SETUP_BACKENDS=0
+BACKEND_PROFILE="core"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --setup-backends) SETUP_BACKENDS=1; shift ;;
+    --profile) BACKEND_PROFILE="$2"; shift 2 ;;
+    *) echo "Unknown arg: $1"; exit 1 ;;
+  esac
+done
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLUGIN_SRC="${REPO_ROOT}/plugin"
 PLUGIN_DEST="${HOME}/.gemini/config/plugins/thz-rex"
 
-echo "[THZ-REX] Installing plugin bundle to ${PLUGIN_DEST} ..."
-mkdir -p "${PLUGIN_DEST}"
+echo "[THZ-REX] Building Pure Rust release binary..."
+(cd "${REPO_ROOT}" && cargo build --release)
 
-for item in plugin.json mcp_config.json hooks.json assets bin rules skills agents; do
+mkdir -p "${PLUGIN_DEST}/bin"
+rm -rf "${PLUGIN_DEST}/.venv"
+
+for item in plugin.json mcp_config.json hooks.json assets rules skills agents; do
   rm -rf "${PLUGIN_DEST:?}/${item}"
   cp -R "${PLUGIN_SRC}/${item}" "${PLUGIN_DEST}/${item}"
 done
 
-VENV_DIR="${PLUGIN_DEST}/.venv"
-if [ ! -x "${VENV_DIR}/bin/python" ]; then
-  echo "[THZ-REX] Creating portable virtual environment..."
-  python3 -m venv "${VENV_DIR}"
+cp "${REPO_ROOT}/target/release/thz-rex" "${PLUGIN_DEST}/bin/thz-rex"
+chmod +x "${PLUGIN_DEST}/bin/thz-rex"
+
+if [[ "${SETUP_BACKENDS}" -eq 1 ]]; then
+  bash "${REPO_ROOT}/scripts/setup-backends.sh" --profile "${BACKEND_PROFILE}"
 fi
 
-echo "[THZ-REX] Installing thz-rex package into plugin .venv..."
-"${VENV_DIR}/bin/python" -m pip install --quiet --upgrade pip
-"${VENV_DIR}/bin/python" -m pip install --quiet "${REPO_ROOT}"
-
 echo "[THZ-REX] Running doctor check..."
-"${VENV_DIR}/bin/python" -m thz_rex.cli doctor
+"${PLUGIN_DEST}/bin/thz-rex" doctor
 echo "[THZ-REX] Installation complete!"

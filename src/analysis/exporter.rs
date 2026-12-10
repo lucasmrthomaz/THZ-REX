@@ -1,0 +1,218 @@
+use serde_json::{json, Value};
+
+use crate::storage::rexdb::RexDatabase;
+
+fn s(val: &Value, key: &str) -> String {
+    val.get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn render_markdown(snap: &Value) -> String {
+    let sample = &snap["sample"];
+    let triage = &sample["triage"];
+    let mut lines = vec![
+        format!("# THZ-REX Reverse Engineering Report — `{}`", s(sample, "filename")),
+        String::new(),
+        "## 1. Sample Identity".to_string(),
+        format!("- **SHA-256:** `{}`", s(sample, "sha256")),
+        format!("- **Format:** `{}` (`{}`)", s(sample, "format_name"), s(sample, "format_family")),
+        format!(
+            "- **Architecture:** `{}` ({}-bit, {})",
+            s(sample, "arch"),
+            sample.get("bits").and_then(|v| v.as_i64()).unwrap_or(0),
+            s(sample, "endianness")
+        ),
+        format!(
+            "- **Size:** `{}` bytes | **Global Entropy:** `{}`",
+            sample.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
+            triage.get("global_entropy").map(|v| v.to_string()).unwrap_or_else(|| "N/A".to_string())
+        ),
+        String::new(),
+    ];
+
+    if let Some(sections) = triage.get("sections").and_then(|v| v.as_array()) {
+        if !sections.is_empty() {
+            lines.push("## 2. Sections".to_string());
+            lines.push("| Name | VA | Raw Offset | Raw Size | Entropy |".to_string());
+            lines.push("| --- | --- | --- | --- | --- |".to_string());
+            for sec in sections.iter().take(40) {
+                lines.push(format!(
+                    "| `{}` | `{}` | `{}` | `{}` | `{}` |",
+                    s(sec, "name"),
+                    s(sec, "va"),
+                    sec.get("raw_offset").map(|v| v.to_string()).unwrap_or_default(),
+                    sec.get("raw_size").map(|v| v.to_string()).unwrap_or_default(),
+                    sec.get("entropy").map(|v| v.to_string()).unwrap_or_default()
+                ));
+            }
+            lines.push(String::new());
+        }
+    }
+
+    if let Some(symbols) = snap.get("symbols").and_then(|v| v.as_array()) {
+        if !symbols.is_empty() {
+            lines.push("## 3. Recovered Symbols".to_string());
+            for sym in symbols {
+                let sig = sym
+                    .get("signature")
+                    .and_then(|v| v.as_str())
+                    .map(|x| format!(" — `{x}`"))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "- `{}`: **{}** (`{}`){sig}",
+                    s(sym, "address"),
+                    s(sym, "name"),
+                    s(sym, "kind")
+                ));
+            }
+            lines.push(String::new());
+        }
+    }
+
+    if let Some(types) = snap.get("types").and_then(|v| v.as_array()) {
+        if !types.is_empty() {
+            lines.push("## 4. Recovered Types / Structs".to_string());
+            lines.push("```c".to_string());
+            for t in types {
+                lines.push(s(t, "definition"));
+            }
+            lines.push("```".to_string());
+            lines.push(String::new());
+        }
+    }
+
+    if let Some(comments) = snap.get("comments").and_then(|v| v.as_array()) {
+        if !comments.is_empty() {
+            lines.push("## 5. Analyst Comments".to_string());
+            for c in comments {
+                lines.push(format!("- `{}`: {}", s(c, "address"), s(c, "body")));
+            }
+            lines.push(String::new());
+        }
+    }
+
+    lines.push("## 6. Evidence Ledger".to_string());
+    let evidences = snap.get("evidences").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    if evidences.is_empty() {
+        lines.push("_No evidence entries recorded yet._".to_string());
+    } else {
+        for ev in evidences {
+            let loc = ev
+                .get("address")
+                .and_then(|v| v.as_str())
+                .map(|a| format!("`{a}`"))
+                .unwrap_or_else(|| {
+                    format!(
+                        "offset `{}`",
+                        ev.get("file_offset").map(|v| v.to_string()).unwrap_or_default()
+                    )
+                });
+            let excerpt = ev
+                .get("byte_excerpt")
+                .and_then(|v| v.as_str())
+                .map(|b| format!(" | bytes: `{b}`"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "- **[#{} | {} | {}]** {} ({loc}{excerpt})",
+                ev.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+                s(&ev, "confidence"),
+                s(&ev, "engine"),
+                s(&ev, "claim")
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+fn render_c_header(snap: &Value) -> String {
+    let sample = &snap["sample"];
+    let mut lines = vec![
+        format!(
+            "/* Auto-generated by THZ-REX for {} ({}) */",
+            s(sample, "filename"),
+            s(sample, "sha256")
+        ),
+        "#ifndef THZ_REX_RECOVERED_H".to_string(),
+        "#define THZ_REX_RECOVERED_H".to_string(),
+        String::new(),
+        "#include <stdint.h>".to_string(),
+        String::new(),
+    ];
+    if let Some(types) = snap.get("types").and_then(|v| v.as_array()) {
+        for t in types {
+            lines.push(s(t, "definition"));
+            lines.push(String::new());
+        }
+    }
+    if let Some(symbols) = snap.get("symbols").and_then(|v| v.as_array()) {
+        for sym in symbols {
+            if let Some(sig) = sym.get("signature").and_then(|v| v.as_str()) {
+                lines.push(format!("/* @ {} */ {sig};", s(sym, "address")));
+            } else {
+                lines.push(format!(
+                    "/* @ {} ({}) */ void {}(void);",
+                    s(sym, "address"),
+                    s(sym, "kind"),
+                    s(sym, "name")
+                ));
+            }
+        }
+    }
+    lines.push(String::new());
+    lines.push("#endif /* THZ_REX_RECOVERED_H */".to_string());
+    lines.join("\n")
+}
+
+fn render_sarif(snap: &Value) -> String {
+    let sample = &snap["sample"];
+    let filename = s(sample, "filename");
+    let results: Vec<Value> = snap
+        .get("evidences")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|ev| {
+                    json!({
+                        "ruleId": format!("thz-rex/{}", s(ev, "engine")),
+                        "level": "note",
+                        "message": {"text": s(ev, "claim")},
+                        "locations": [{
+                            "physicalLocation": {
+                                "artifactLocation": {"uri": filename},
+                                "region": {"byteOffset": ev.get("file_offset").and_then(|v| v.as_i64()).unwrap_or(0)}
+                            }
+                        }],
+                        "properties": {
+                            "address": ev.get("address"),
+                            "confidence": ev.get("confidence"),
+                            "byte_excerpt": ev.get("byte_excerpt")
+                        }
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let sarif = json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "THZ-REX", "version": env!("CARGO_PKG_VERSION")}},
+            "results": results
+        }]
+    });
+    serde_json::to_string_pretty(&sarif).unwrap_or_else(|_| "{}".to_string())
+}
+
+pub fn export_report(db: &RexDatabase, fmt: &str) -> Result<String, String> {
+    let snap = db.export_snapshot()?;
+    match fmt.to_lowercase().trim() {
+        "md" | "markdown" => Ok(render_markdown(&snap)),
+        "c" | "h" | "c_header" | "header" => Ok(render_c_header(&snap)),
+        "sarif" => Ok(render_sarif(&snap)),
+        "json" => serde_json::to_string_pretty(&snap).map_err(|e| e.to_string()),
+        other => Err(format!("Unsupported export format: {other}")),
+    }
+}

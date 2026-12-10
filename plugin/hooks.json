@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bin\\thz-rex-hook.cmd pre-tool",
+            "command": "bin\\thz-rex.exe hook pre-tool",
             "timeout": 5
           }
         ]

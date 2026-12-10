@@ -1,13 +1,13 @@
 {
   "name": "thz-rex",
   "displayName": "THZ-REX Reverse Engineering Suite",
-  "version": "0.1.0",
-  "description": "Extreme multi-format reverse engineering suite for Antigravity (PE/ELF/Mach-O, .NET/JVM/APK/DEX/pyc/WASM, Firmware, Archives) with .rexdb persistence, Evidence Ledger, in-memory emulation, and Ghidra/Radare2/Rizin orchestration.",
+  "version": "0.2.0",
+  "description": "Pure Rust single-binary reverse engineering suite for Antigravity (zero Python dependency) with 11 MCP tools including rex_hexdump, .rexdb SQLite persistence, Evidence Ledger, and AIO backend provisioning.",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/lucasmrthomaz/THZ-REX",
   "suggestedPrompts": [
-    "Run rex_doctor to inspect available THZ-REX layers, Python libs, and external RE backends",
-    "Perform a complete static triage of this binary and record key findings in the Evidence Ledger",
-    "Decompile the entry point and suspicious functions, reconstruct structs, and export a Markdown + Mermaid report"
+    "Run rex_doctor to inspect native Rust engines and AIO provisioned RE backends",
+    "Perform a complete static triage and raw hexdump inspection of this binary in .rexdb",
+    "Decompile the entry point and suspicious functions, reconstruct structs, and export a Markdown + C header report"
   ]
 }

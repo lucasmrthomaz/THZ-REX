@@ -20,10 +20,15 @@ wheels/
 .installed.cfg
 *.egg
 
-# Virtual environments
+# Rust
+target/
+Cargo.lock
+
+# Virtual environments & local labs
 .venv/
 venv/
 ENV/
+labs/
 
 # Testing & caches
 .pytest_cache/
