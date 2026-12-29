@@ -13,27 +13,19 @@ while [[ $# -gt 0 ]]; do
 done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PLUGIN_SRC="${REPO_ROOT}/plugin"
-PLUGIN_DEST="${HOME}/.gemini/config/plugins/thz-rex"
+RELEASE_BIN="${REPO_ROOT}/target/release/thz-rex"
+DEST_BIN="${HOME}/.gemini/config/plugins/thz-rex/bin/thz-rex"
 
 echo "[THZ-REX] Building Pure Rust release binary..."
 (cd "${REPO_ROOT}" && cargo build --release)
 
-mkdir -p "${PLUGIN_DEST}/bin"
-rm -rf "${PLUGIN_DEST}/.venv"
-
-for item in plugin.json mcp_config.json hooks.json assets rules skills agents; do
-  rm -rf "${PLUGIN_DEST:?}/${item}"
-  cp -R "${PLUGIN_SRC}/${item}" "${PLUGIN_DEST}/${item}"
-done
-
-cp "${REPO_ROOT}/target/release/thz-rex" "${PLUGIN_DEST}/bin/thz-rex"
-chmod +x "${PLUGIN_DEST}/bin/thz-rex"
+echo "[THZ-REX] Installing embedded plugin bundle via thz-rex init..."
+"${RELEASE_BIN}" init
 
 if [[ "${SETUP_BACKENDS}" -eq 1 ]]; then
   bash "${REPO_ROOT}/scripts/setup-backends.sh" --profile "${BACKEND_PROFILE}"
 fi
 
-echo "[THZ-REX] Running doctor check..."
-"${PLUGIN_DEST}/bin/thz-rex" doctor
+echo "[THZ-REX] Running doctor --e2e check..."
+"${DEST_BIN}" doctor --e2e
 echo "[THZ-REX] Installation complete!"

@@ -2,6 +2,7 @@ mod analysis;
 mod engines;
 mod formats;
 mod hook;
+mod init;
 mod mcp_server;
 mod storage;
 
@@ -12,9 +13,10 @@ use serde_json::{json, Value};
 
 use crate::analysis::diff::diff_binaries;
 use crate::analysis::exporter::export_report;
-use crate::engines::doctor::run_doctor;
+use crate::engines::doctor::{run_doctor, run_doctor_e2e};
 use crate::formats::hexdump::read_bytes_hexdump;
 use crate::formats::disassemble_layer0;
+use crate::init::run_init;
 use crate::mcp_server::{handle_tool_call, run_mcp_stdio};
 use crate::storage::rexdb::RexDatabase;
 
@@ -27,12 +29,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Install embedded Antigravity plugin bundle and binary
+    Init {
+        #[arg(long)]
+        dest: Option<PathBuf>,
+    },
     /// Inspect installed engines and external RE backends
-    Doctor,
+    Doctor {
+        #[arg(long)]
+        e2e: bool,
+    },
     /// Run multi-format triage and persist to .rexdb
     Triage {
         path: PathBuf,
-        #[arg(long, default_value_t = 100)]
+        #[arg(long, default_value_t = 50)]
         strings: usize,
     },
     /// Read raw bytes as hex + ASCII + hexdump by file offset or VA
@@ -99,9 +109,26 @@ fn print_json(v: &Value) {
 fn main() {
     let cli = Cli::parse();
     let code = match cli.command {
-        Commands::Doctor => {
-            print_json(&run_doctor());
-            0
+        Commands::Init { dest } => match run_init(dest) {
+            Ok(v) => {
+                print_json(&v);
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        },
+        Commands::Doctor { e2e } => {
+            if e2e {
+                let res = run_doctor_e2e();
+                let passed = res["e2e"]["passed"].as_bool().unwrap_or(false);
+                print_json(&res);
+                if passed { 0 } else { 1 }
+            } else {
+                print_json(&run_doctor());
+                0
+            }
         }
         Commands::Triage { path, strings } => {
             match handle_tool_call(

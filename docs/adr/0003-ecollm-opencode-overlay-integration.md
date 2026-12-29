@@ -1,7 +1,8 @@
 # ADR-0003: Integração THZ-REX com EcoLLM & OpenCode Overlay
 
-- **Status:** Aceito
+- **Status:** Superseded by [ADR-0004](0004-ecollm-v0.2-alignment-init-e2e.md)
 - **Data:** 2026-12-10
+- **Nota (2026-12-28):** O EcoLLM v0.2 ([ADR-0006](https://github.com/lucasmrthomaz/EcoLLM)) descontinuou o OpenCode Overlay (`opencode_run`) para focar 100% em economia de tokens no Antigravity. Esta ADR permanece apenas para histórico; o fluxo ativo de delegação e instalação está definido na ADR-0004.
 - **Contexto:** O THZ-REX já opera como servidor MCP standalone para o Antigravity/Gemini. Para permitir que tarefas pesadas de RE sejam delegadas ao OpenCode (via EcoLLM OpenCode Overlay) com acesso direto às 11 tools do THZ-REX, o binário precisa ser registrado como MCP server **dentro** do próprio OpenCode, e o overlay precisa manter os chats visíveis para auditoria.
 
 ## Decisões

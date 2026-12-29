@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::analysis::diff::diff_binaries;
 use crate::analysis::exporter::export_report;
-use crate::engines::doctor::run_doctor;
+use crate::engines::doctor::{run_doctor, run_doctor_e2e};
 use crate::engines::ghidra_engine::decompile_with_ghidra;
 use crate::engines::r2_engine::R2Engine;
 use crate::formats::bytecode::decompile_bytecode;
@@ -20,8 +20,14 @@ pub fn tools_list() -> Value {
     json!([
         {
             "name": "rex_doctor",
-            "description": "Inspect THZ-REX native Rust engines and external backends (rizin, radare2, Ghidra, jadx, ilspycmd, wasm-tools, binwalk).",
-            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+            "description": "Inspect THZ-REX native Rust engines and external backends (rizin, radare2, Ghidra, jadx, ilspycmd, wasm-tools, binwalk). Set e2e=true for read-only end-to-end verification.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "e2e": {"type": "boolean", "default": false}
+                },
+                "additionalProperties": false
+            }
         },
         {
             "name": "rex_session",
@@ -44,7 +50,7 @@ pub fn tools_list() -> Value {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
-                    "strings_limit": {"type": "integer", "default": 100}
+                    "strings_limit": {"type": "integer", "default": 50}
                 },
                 "required": ["path"]
             }
@@ -179,7 +185,14 @@ fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 
 pub fn handle_tool_call(name: &str, args: &Value) -> Result<Value, String> {
     match name {
-        "rex_doctor" => Ok(run_doctor()),
+        "rex_doctor" => {
+            let e2e = args.get("e2e").and_then(|v| v.as_bool()).unwrap_or(false);
+            if e2e {
+                Ok(run_doctor_e2e())
+            } else {
+                Ok(run_doctor())
+            }
+        }
         "rex_session" => {
             let action = req_str(args, "action")?;
             match action {
@@ -222,7 +235,7 @@ pub fn handle_tool_call(name: &str, args: &Value) -> Result<Value, String> {
         }
         "rex_triage" => {
             let path = Path::new(req_str(args, "path")?);
-            let limit = args.get("strings_limit").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
+            let limit = args.get("strings_limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
             let mut triage = triage_file(path, limit)?;
             let db = RexDatabase::open_for_sample(path)?;
             db.save_triage(&triage)?;
@@ -363,7 +376,7 @@ pub fn handle_tool_call(name: &str, args: &Value) -> Result<Value, String> {
                     "chars": content.chars().count()
                 }));
             }
-            let trunc = truncate_text(&content, 8000, Some(&db));
+            let trunc = truncate_text(&content, 4000, Some(&db));
             Ok(json!({
                 "format": fmt,
                 "text": trunc["text"],
