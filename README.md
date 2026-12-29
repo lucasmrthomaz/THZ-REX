@@ -34,40 +34,18 @@ No Linux / macOS:
 
 Os backends são baixados de forma isolada e portável em `~/.thz-rex/tools/` (`%USERPROFILE%\.thz-rex\tools\`), sem alterar o sistema global do usuário.
 
-Consulte `docs/adr/0001-thz-rex-architecture.md`, `docs/adr/0002-rust-single-binary-v0.2.md` e `docs/adr/0003-ecollm-opencode-overlay-integration.md`.
+Consulte `docs/adr/0001-thz-rex-architecture.md`, `docs/adr/0002-rust-single-binary-v0.2.md`, `docs/adr/0003-ecollm-opencode-overlay-integration.md` (substituída) e `docs/adr/0004-ecollm-v0.2-alignment-init-e2e.md`.
 
-## Integração com EcoLLM & OpenCode Overlay
+## Auto-instalação (`thz-rex init`), `doctor --e2e` e Economia de Tokens
 
-O THZ-REX pode ser registrado como MCP server **dentro do OpenCode**, permitindo que o OpenCode invoque diretamente as 11 tools do THZ-REX durante tarefas delegadas.
-
-1. **Snippet portátil `~/.config/opencode/opencode.jsonc`** (Windows: `%USERPROFILE%\.config\opencode\opencode.jsonc`):
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "thz-rex": {
-      "type": "local",
-      "enabled": true,
-      "command": [
-        "cmd",
-        "/c",
-        "%USERPROFILE%\\.gemini\\config\\plugins\\thz-rex\\bin\\thz-rex.exe",
-        "mcp"
-      ]
-    }
-  }
-}
-```
-
-> Schema correto: `mcp.<name>` diretamente sob `"mcp"` (sem chave intermediária `"servers"`). Use apenas `%USERPROFILE%` (nunca nome de usuário hardcoded).
-
-2. **EcoLLM OpenCode Overlay — chats visíveis:** configure `archived: false` para que os chats delegados permaneçam visíveis na UI/lista de sessões do OpenCode (auditoria/continuidade). Ajuste os tiers de modelo conforme a tarefa: `model_fast` (triagem/hexdump), `model` (análise padrão), `model_deep` (reconstrução multi-função).
-
-3. **Registro automático via instalador:**
+Seguindo o padrão do **EcoLLM v0.2**, o próprio binário `thz-rex` embute o bundle completo do plugin (`plugin.json`, `rules/`, `agents/`, `skills/`, `assets/`) e gera `hooks.json` e `mcp_config.json` portáveis por sistema operacional (usando `%USERPROFILE%` no Windows e `$HOME` em Unix, sem caminhos hardcoded):
 
 ```powershell
-.\scripts\install.ps1 -RegisterOpenCode
+# Instala/atualiza o plugin em %USERPROFILE%\.gemini\config\plugins\thz-rex
+.\target\release\thz-rex.exe init
+
+# Validação ponta a ponta read-only (Layer 0, hexdump, .rexdb/raw_id e guardrail PreToolUse)
+.\target\release\thz-rex.exe doctor --e2e
 ```
 
-O switch `-RegisterOpenCode` lê/cria `%USERPROFILE%\.config\opencode\opencode.jsonc` de forma segura, preserva entradas `mcp` existentes e registra/atualiza apenas `mcp.thz-rex`.
+As tools MCP operam com orçamentos enxutos por padrão (`strings_limit = 50`, paginação limitada a `200` itens e `rex_export` truncado em `4000` chars com cache completo recuperável via `rex_session(action="raw", raw_id=...)`). Para tarefas pesadas, delegue aos subagentes nativos `rex-triager` e `rex-decompiler`, mantendo o `.rexdb` sincronizado via `rex_annotate`.

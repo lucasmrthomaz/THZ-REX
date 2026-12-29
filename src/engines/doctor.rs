@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::storage::rexdb::get_thz_rex_home;
+use crate::formats::hexdump::read_bytes_hexdump;
+use crate::formats::triage_file;
+use crate::hook::evaluate_command;
+use crate::storage::rexdb::{get_thz_rex_home, RexDatabase};
 
 pub fn tools_dir() -> PathBuf {
     get_thz_rex_home().join("tools")
@@ -73,7 +76,14 @@ pub fn find_binary(names: &[&str]) -> Option<String> {
 }
 
 pub fn find_ghidra_headless() -> Option<String> {
-    if let Some(found) = search_in_dir_recursive(&tools_dir().join("ghidra"), &["analyzeHeadless.bat", "analyzeHeadless"], 4) {
+    // Prefer the .bat launcher deterministically: the extensionless
+    // `analyzeHeadless` shipped in the same directory is a POSIX shell
+    // script that Windows CreateProcess cannot launch, and a single
+    // any-match search can return it depending on directory order.
+    if let Some(found) = search_in_dir_recursive(&tools_dir().join("ghidra"), &["analyzeHeadless.bat"], 4) {
+        return Some(found);
+    }
+    if let Some(found) = search_in_dir_recursive(&tools_dir().join("ghidra"), &["analyzeHeadless"], 4) {
         return Some(found);
     }
     if let Ok(dir) = std::env::var("GHIDRA_INSTALL_DIR") {
@@ -149,4 +159,113 @@ pub fn run_doctor() -> Value {
         },
         "recommendations": recs
     })
+}
+
+fn minimal_elf64_bytes() -> Vec<u8> {
+    let mut buf = vec![0u8; 64];
+    buf[0..4].copy_from_slice(b"\x7fELF");
+    buf[4] = 2; // EI_CLASS = ELFCLASS64
+    buf[5] = 1; // EI_DATA = ELFDATA2LSB
+    buf[6] = 1; // EI_VERSION = EV_CURRENT
+    buf[16..18].copy_from_slice(&2u16.to_le_bytes()); // e_type = ET_EXEC
+    buf[18..20].copy_from_slice(&0x3eu16.to_le_bytes()); // e_machine = EM_X86_64
+    buf[20..24].copy_from_slice(&1u32.to_le_bytes()); // e_version = EV_CURRENT
+    buf[24..32].copy_from_slice(&0x401000u64.to_le_bytes()); // e_entry
+    buf[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+    buf
+}
+
+pub fn run_doctor_e2e() -> Value {
+    let mut base = run_doctor();
+
+    let mut triage_ok = false;
+    let triage_detail;
+    let mut hexdump_ok = false;
+    let hexdump_detail;
+    let mut rexdb_ok = false;
+    let rexdb_detail;
+
+    let temp_dir = std::env::temp_dir().join(format!("thz-rex-doctor-e2e-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let sample_path = temp_dir.join("probe.elf");
+    let db_path = temp_dir.join("probe.rexdb");
+
+    if std::fs::write(&sample_path, minimal_elf64_bytes()).is_ok() {
+        match triage_file(&sample_path, 10) {
+            Ok(v) => {
+                triage_ok = v["format_family"] == "native"
+                    && v["format_name"].as_str().unwrap_or("").contains("ELF");
+                triage_detail = json!({
+                    "ok": triage_ok,
+                    "format_family": v["format_family"],
+                    "format_name": v["format_name"],
+                    "arch": v["arch"]
+                });
+            }
+            Err(e) => {
+                triage_detail = json!({"ok": false, "error": e});
+            }
+        }
+
+        match read_bytes_hexdump(&sample_path, Some(0), None, 16) {
+            Ok(v) => {
+                let raw_hex = v["raw_hex"].as_str().unwrap_or("");
+                hexdump_ok = raw_hex.starts_with("7f454c46");
+                hexdump_detail = json!({"ok": hexdump_ok, "magic_prefix": &raw_hex[..raw_hex.len().min(8)]});
+            }
+            Err(e) => {
+                hexdump_detail = json!({"ok": false, "error": e});
+            }
+        }
+    } else {
+        triage_detail = json!({"ok": false, "error": "failed to write temp ELF64 probe"});
+        hexdump_detail = json!({"ok": false, "error": "skipped due to probe write failure"});
+    }
+
+    match RexDatabase::new(db_path, "0000000000000000000000000000000000000000000000000000000000000000".to_string()) {
+        Ok(db) => {
+            let ev = db.add_evidence("doctor e2e probe", "layer0", Some("0x401000"), Some(0), Some("7f454c46"), "high");
+            let cached = db.put_cache("doctor-e2e-payload", Some("probe_key"));
+            let fetched = db.get_cache("probe_key");
+            rexdb_ok = ev.is_ok()
+                && cached.is_ok()
+                && matches!(fetched, Ok(Some(ref s)) if s == "doctor-e2e-payload");
+            rexdb_detail = json!({
+                "ok": rexdb_ok,
+                "evidence_ok": ev.is_ok(),
+                "cache_roundtrip_ok": matches!(fetched, Ok(Some(ref s)) if s == "doctor-e2e-payload")
+            });
+        }
+        Err(e) => {
+            rexdb_detail = json!({"ok": false, "error": e});
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    let blocked = evaluate_command("wine ./sample.exe");
+    let allowed = evaluate_command("cargo test");
+    let hook_ok = blocked["decision"] == "block" && allowed["decision"] == "allow";
+    let hook_detail = json!({
+        "ok": hook_ok,
+        "blocks_binary_exec": blocked["decision"] == "block",
+        "allows_safe_cmd": allowed["decision"] == "allow"
+    });
+
+    let all_ok = triage_ok && hexdump_ok && rexdb_ok && hook_ok;
+    if let Some(obj) = base.as_object_mut() {
+        obj.insert(
+            "e2e".to_string(),
+            json!({
+                "passed": all_ok,
+                "checks": {
+                    "layer0_triage": triage_detail,
+                    "hexdump": hexdump_detail,
+                    "rexdb_and_raw_cache": rexdb_detail,
+                    "hook_guardrail": hook_detail
+                }
+            }),
+        );
+    }
+    base
 }

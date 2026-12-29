@@ -434,6 +434,17 @@ impl RexDatabase {
         Ok(cache_key)
     }
 
+    pub fn get_cache(&self, cache_key: &str) -> Result<Option<String>, String> {
+        let conn = self.connect()?;
+        conn.query_row(
+            "SELECT payload FROM cache WHERE cache_key = ?1",
+            params![cache_key],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
     pub fn find_cache_globally(cache_key: &str) -> Option<(String, String)> {
         let dir = Self::db_dir();
         let entries = fs::read_dir(dir).ok()?;

@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use super::rexdb::RexDatabase;
 
 pub fn paginate_items(items: Vec<Value>, offset: usize, limit: usize) -> Value {
-    let safe_limit = limit.clamp(1, 500);
+    let safe_limit = limit.clamp(1, 200);
     let total = items.len();
     let safe_offset = offset.min(total);
     let end = (safe_offset + safe_limit).min(total);
