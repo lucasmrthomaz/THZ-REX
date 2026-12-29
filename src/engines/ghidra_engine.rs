@@ -5,6 +5,7 @@ use std::process::Command;
 use serde_json::{json, Value};
 
 use super::doctor::find_ghidra_headless;
+use super::limited::{run_limited, EngineLimits};
 use super::r2_engine::R2Engine;
 
 const GHIDRA_SCRIPT: &str = include_str!("ghidra_scripts/RexDecompile.py");
@@ -17,8 +18,8 @@ pub fn decompile_with_ghidra(sample_path: &Path, target_address: &str) -> Value 
             let script_path = tmp_dir.join("RexDecompile.py");
             let out_json = tmp_dir.join("ghidra_out.json");
             let _ = fs::write(&script_path, GHIDRA_SCRIPT);
-            let out = Command::new(&headless)
-                .arg(&tmp_dir)
+            let mut cmd = Command::new(&headless);
+            cmd.arg(&tmp_dir)
                 .arg("RexProj")
                 .arg("-import")
                 .arg(sample_path)
@@ -28,8 +29,8 @@ pub fn decompile_with_ghidra(sample_path: &Path, target_address: &str) -> Value 
                 .arg("RexDecompile.py")
                 .arg(target_address)
                 .arg(&out_json)
-                .arg("-deleteProject")
-                .output();
+                .arg("-deleteProject");
+            let out = run_limited(&mut cmd, EngineLimits::ghidra());
             if out_json.is_file() {
                 if let Ok(raw) = fs::read_to_string(&out_json) {
                     if let Ok(mut parsed) = serde_json::from_str::<Value>(&raw) {
@@ -41,16 +42,21 @@ pub fn decompile_with_ghidra(sample_path: &Path, target_address: &str) -> Value 
                     }
                 }
             }
-            let stderr_tail = out
-                .map(|o| {
+            let (error, stderr_tail) = match &out {
+                Ok(o) => {
                     let s = String::from_utf8_lossy(&o.stderr).to_string();
-                    s.chars().rev().take(800).collect::<String>().chars().rev().collect::<String>()
-                })
-                .unwrap_or_default();
+                    let tail = s.chars().rev().take(800).collect::<String>().chars().rev().collect::<String>();
+                    (
+                        "Ghidra headless ran but did not produce output JSON.".to_string(),
+                        tail,
+                    )
+                }
+                Err(e) => (format!("Ghidra headless {e}."), String::new()),
+            };
             let _ = fs::remove_dir_all(&tmp_dir);
             return json!({
                 "engine": "ghidra_headless",
-                "error": "Ghidra headless ran but did not produce output JSON.",
+                "error": error,
                 "stderr_tail": stderr_tail
             });
         }
