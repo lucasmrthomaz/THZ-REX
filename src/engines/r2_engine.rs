@@ -4,6 +4,7 @@ use std::process::Command;
 use serde_json::{json, Value};
 
 use super::doctor::find_binary;
+use super::limited::{run_limited, EngineLimits};
 
 pub struct R2Engine {
     pub tool: Option<String>,
@@ -25,19 +26,19 @@ impl R2Engine {
             .as_deref()
             .ok_or_else(|| "Neither rizin nor radare2 is available.".to_string())?;
         let cmd_str = commands.join("; ");
-        let out = Command::new(tool)
-            .args([
-                "-q0",
-                "-e",
-                "scr.color=0",
-                "-e",
-                "bin.relocs.apply=true",
-                "-c",
-                &cmd_str,
-            ])
-            .arg(sample)
-            .output()
-            .map_err(|e| format!("Failed to launch {tool}: {e}"))?;
+        let mut cmd = Command::new(tool);
+        cmd.args([
+            "-q0",
+            "-e",
+            "scr.color=0",
+            "-e",
+            "bin.relocs.apply=true",
+            "-c",
+            &cmd_str,
+        ])
+        .arg(sample);
+        let out = run_limited(&mut cmd, EngineLimits::r2())
+            .map_err(|e| format!("{tool} {e}"))?;
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
     }
 

@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use zip::ZipArchive;
 
 use crate::engines::doctor::find_binary;
+use crate::engines::limited::{run_limited, EngineLimits};
 
 fn u16_le(b: &[u8], off: usize) -> u16 {
     u16::from_le_bytes([b[off], b[off + 1]])
@@ -183,14 +184,21 @@ pub fn decompile_bytecode(path: &Path, format_name: &str) -> Value {
     let lower = format_name.to_lowercase();
     if lower.contains(".net") || lower.contains("clr") {
         if let Some(ilspy) = find_binary(&["ilspycmd", "ilspycmd.exe", "ilspycmd.cmd"]) {
-            if let Ok(out) = Command::new(ilspy).arg(path).output() {
-                let text = String::from_utf8_lossy(&out.stdout).to_string();
-                let code = if text.trim().is_empty() {
-                    String::from_utf8_lossy(&out.stderr).to_string()
-                } else {
-                    text
-                };
-                return json!({"engine": "ilspycmd", "code": code});
+            let mut cmd = Command::new(&ilspy);
+            cmd.arg(path);
+            match run_limited(&mut cmd, EngineLimits::ilspy()) {
+                Ok(out) => {
+                    let text = String::from_utf8_lossy(&out.stdout).to_string();
+                    let code = if text.trim().is_empty() {
+                        String::from_utf8_lossy(&out.stderr).to_string()
+                    } else {
+                        text
+                    };
+                    return json!({"engine": "ilspycmd", "code": code});
+                }
+                Err(e) => {
+                    return json!({"engine": "ilspycmd", "error": format!("ilspycmd {e}.")});
+                }
             }
         }
         return json!({"engine": "none", "error": "ilspycmd not found. Run setup-backends or install ilspycmd."});
@@ -200,10 +208,12 @@ pub fn decompile_bytecode(path: &Path, format_name: &str) -> Value {
         if let Some(jadx) = find_binary(&["jadx", "jadx.bat", "jadx.cmd"]) {
             let tmp = std::env::temp_dir().join(format!("thz_rex_jadx_{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&tmp);
-            let _ = Command::new(jadx)
-                .args(["-d", &tmp.to_string_lossy(), "--no-res"])
-                .arg(path)
-                .output();
+            let mut cmd = Command::new(&jadx);
+            cmd.args(["-d", &tmp.to_string_lossy(), "--no-res"]).arg(path);
+            if let Err(e) = run_limited(&mut cmd, EngineLimits::jadx()) {
+                let _ = std::fs::remove_dir_all(&tmp);
+                return json!({"engine": "jadx", "error": format!("jadx {e}.")});
+            }
             let mut previews = Vec::new();
             let mut count = 0usize;
             if let Ok(entries) = walk_java(&tmp) {
